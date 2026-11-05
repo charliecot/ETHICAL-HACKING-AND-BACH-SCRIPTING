@@ -24,6 +24,17 @@ hostname               # Computer name
 hostname -I            # Local IP addresses on Linux
 ```
 
+```
+last -n 10       # Latest 10 login records
+last -x          # Include shutdown records
+last -F          # Full login/logout timestamps
+last root        # Records for root
+who -a           # Detailed logged-in user information
+w                # Active users and their processes
+users            # Usernames currently logged in
+uptime           # System uptime and load
+``
+
 ## 2. Create, inspect, modify, and remove users
 
 ``` bash

@@ -7,19 +7,19 @@ A practical Ubuntu/Linux administration reference with commands, common options,
 ## Contents
 
 1. Understand services and `systemd`
-2. `systemctl` reference
+2. `systemctl` reference (including creating your own services and timers)
 3. Read service logs with `journalctl`
-4. SSH client and server
-5. SSH keys and secure configuration
-6. Firewall basics with UFW
-7. Apache HTTP Server
-8. Other useful services
-9. Ports and network diagnostics
-10. Processes and resource monitoring
-11. Troubleshooting workflow
-12. Ubuntu vs WSL notes
-13. Safe practice lab
-14. Quick command reference
+4. SSH: client, keys, and server configuration
+5. Firewall basics with UFW
+6. Apache HTTP Server
+7. Other useful services
+8. Ports and network diagnostics
+9. Processes and resource monitoring
+10. Troubleshooting workflow
+11. Ubuntu vs WSL notes
+12. Safe practice lab
+13. Quick command reference
+14. Further reading
 
 ---
 
@@ -49,121 +49,6 @@ ps -p 1 -o comm=
 If it prints `systemd`, systemd is running as the init system. In WSL, systemd support depends on the WSL configuration and distribution setup.
 
 ## 2. `systemctl` command reference
-
-
-### a. in order to write your own serviecs
-
-[Unit]
-### Description of the service
-Description=My Bash Application Service
-
-### Start after the basic network target
-After=network.target
-
-[Service]
-### Run the service as a one-time task
-Type=oneshot
-
-### in case you want to add a timer  to excute task
-[Timer]
-OnCalender=daily
-Persistent=true
-###### under [install] add this
-WantedBy=timers.target
-### Command to execute
-ExecStart=/bin/bash /home/YOUR_USERNAME/myapp/myapp.sh
-
-[Install]
-### Allow the service to be enabled for normal startup
-WantedBy=multi-user.target
-
-##### to verify for any configuration error , run this command
-sudo systemd-analyze verify /etc/systemd/system/myapp.service
-
-#### then reload systemd deamon using this command
-sudo systemctl daemon-reload
-
-
-
-
-## other useful command
-systemd-analyze time	Shows system startup time
-# _________________________________________________________
-systemd-analyze blame	Lists services by startup time
-# _________________________________________________________
-systemd-analyze critical-chain	Shows the critical startup dependency chain
-# ________________________________________________________
-systemd-analyze verify file.service	Checks a service file for configuration issues
-# _________________________________________________________
-systemd-analyze security myapp.servic
-
-## _______________________________________ on timer__________________________________________
-
-[Unit]
-# Explains what this timer does.
-Description=Run my Bash task every minute
-
-[Timer]
-# Run the service one minute after the timer is activated,
-# then repeat at one-minute calendar intervals.
-OnCalendar=*-*-* *:*:00
-AccuracySec=1us    # 1 microsecond
-AccuracySec=1ms    # 1 millisecond
-AccuracySec=1s     # 1 second
-AccuracySec=30s    # 30 seconds
-AccuracySec=5min   # 5 minutes
-
-# If a scheduled run was missed while the machine was off,
-# run it after the timer becomes active again.
-Persistent=true
-
-# Tell systemd which service this timer activates.
-Unit=mytask.service
-
-##### Every 5 minutes	OnCalendar=*:0/5
-##### Every hour, at the start	OnCalendar=hourly
-##### Every day at midnight	OnCalendar=daily
-##### Every day at 06:30	OnCalendar=*-*-* 06:30:00
-##### Every Monday at 09:00	OnCalendar=Mon *-*-* 09:00:00
-##### Every Sunday at 23:15	OnCalendar=Sun *-*-* 23:15:00
-
-
-
-
-[Install]
-# Allow the timer to be enabled at boot.
-WantedBy=timers.target
-
-
-
-
-#### to  list timers
-```bash 
-systemctl list-timers
-systemctl list-timers --all
-
- ```
-NEXT — when the timer should run next.
-
-#
-
-LEFT — time remaining until the next run.
-
-#
-
-LAST — when it last triggered.
-
-#
-
-UNIT — name of the timer.
-
-### dates
-``bash 
-date '+%Y-%m-%d %H:%M:%S'  # Date and time in 24-hour format
-date '+%H:%M:%S'           # Time only
-date -u                    # Current UTC time
-timedatectl                # Time, timezone, and clock synchronization
-` ```
 
 ### Check status
 
@@ -277,6 +162,264 @@ Check your local help:
 ```bash
 systemctl --help
 man systemctl
+```
+
+### Create your own service and timer
+
+systemd splits "run a task on a schedule" into two units that work together:
+
+| Unit | File | Answers the question |
+|---|---|---|
+| **Service** | `myapp.service` | **What** should run? |
+| **Timer** | `myapp.timer` | **When** should it run? |
+
+Both files live in `/etc/systemd/system/` and, by default, share the same base name (`myapp`). When the timer fires, it starts the service with the matching name.
+
+#### Step 1: Create the script
+
+```bash
+mkdir -p ~/myapp
+nano ~/myapp/myapp.sh
+```
+
+A tiny example script that records each run in a log file:
+
+```bash
+#!/bin/bash
+echo "myapp ran at $(date '+%Y-%m-%d %H:%M:%S')" >> /home/YOUR_USERNAME/myapp/myapp.log
+```
+
+Replace `YOUR_USERNAME` with your real username. Always use absolute paths in service files and scripts, because services do not start in your home directory.
+
+#### Step 2: Write the service file
+
+```bash
+sudo nano /etc/systemd/system/myapp.service
+```
+
+```ini
+[Unit]
+# Description of the service
+Description=My Bash Application Service
+
+# Start after the basic network target
+After=network.target
+
+[Service]
+# Run the service as a one-time task
+Type=oneshot
+
+# Command to execute
+ExecStart=/bin/bash /home/YOUR_USERNAME/myapp/myapp.sh
+
+[Install]
+# Allow the service to be enabled for normal startup
+WantedBy=multi-user.target
+```
+
+**What each part means**
+
+| Section / line | Explanation |
+|---|---|
+| `[Unit]` | General information and dependencies, not how the program runs |
+| `Description=` | Human-readable name shown in `systemctl status` and logs |
+| `After=network.target` | Ordering only: start this unit after the basic network is up. It does not force the network to start |
+| `[Service]` | Defines how the program is run |
+| `Type=oneshot` | The command runs, finishes, and exits. systemd waits for it to complete and treats exit code `0` as success |
+| `ExecStart=` | The command to run. Use absolute paths |
+| `[Install]` | Used only by `systemctl enable`; it decides where the unit is hooked in |
+| `WantedBy=multi-user.target` | When enabled, start this unit during normal multi-user boot |
+
+**Common `Type=` values**
+
+| Type | Use it for |
+|---|---|
+| `simple` (default) | A long-running program that stays in the foreground |
+| `oneshot` | A task that runs and exits, like a script or backup |
+| `forking` | A traditional daemon that forks into the background |
+| `notify` | A program that tells systemd when it has finished starting |
+
+**Useful optional `[Service]` settings**
+
+```ini
+User=YOUR_USERNAME                      # Run as this user instead of root
+WorkingDirectory=/home/YOUR_USERNAME/myapp
+Environment=APP_MODE=production         # Set an environment variable
+```
+
+> **Timer-only services:** if the timer will always start this service, you do not need the `[Install]` section and you should not enable the service itself. If you do keep `[Install]` and enable the service, it will also run once at every boot.
+
+#### Step 3: Verify, load, and test the service
+
+```bash
+# Check the unit file for configuration errors
+sudo systemd-analyze verify /etc/systemd/system/myapp.service
+
+# Make systemd read the new or changed unit file
+sudo systemctl daemon-reload
+
+# Run it once by hand and check the result
+sudo systemctl start myapp.service
+systemctl status myapp.service --no-pager
+sudo journalctl -u myapp.service -n 20 --no-pager
+```
+
+For a `oneshot` service, `status` showing **inactive (dead)** after a successful run is normal. It means the task finished, not that it failed. A failure shows as **failed** with an error in the log.
+
+#### Step 4: Write the timer file
+
+Timer settings belong in their own `.timer` file. They do not work when placed inside a `.service` file, and a `[Timer]` section there will be ignored or reported as an error.
+
+```bash
+sudo nano /etc/systemd/system/myapp.timer
+```
+
+```ini
+[Unit]
+# Explains what this timer does
+Description=Run my Bash task every minute
+
+[Timer]
+# Run at second 00 of every minute
+OnCalendar=*-*-* *:*:00
+
+# How late systemd is allowed to run the task (see the table below)
+AccuracySec=1s
+
+# If a scheduled run was missed while the machine was off,
+# run it after the timer becomes active again
+Persistent=true
+
+# Only needed if the service has a different name from the timer
+# Unit=myapp.service
+
+[Install]
+# Allow the timer to be enabled at boot
+WantedBy=timers.target
+```
+
+**What each part means**
+
+| Line | Explanation |
+|---|---|
+| `OnCalendar=*-*-* *:*:00` | A calendar schedule. `*-*-*` is any year, month, and day; `*:*:00` is any hour, any minute, second 00. Result: once every minute |
+| `AccuracySec=1s` | systemd may run the task up to this much later than scheduled so it can group wake-ups and save power. The default is **1 minute**, which is too loose for a per-minute task |
+| `Persistent=true` | Remembers the last run on disk. If the machine was off at the scheduled time, the task runs shortly after boot. Works only with `OnCalendar=` timers |
+| `Unit=` | The service to start. If omitted, systemd uses the service with the same name as the timer (`myapp.timer` starts `myapp.service`) |
+| `WantedBy=timers.target` | Ties the timer into boot so it starts automatically when enabled |
+
+**Choosing an `AccuracySec=` value (use only one line)**
+
+| Value | Meaning | Good for |
+|---|---|---|
+| `1us` | 1 microsecond | Almost never needed; highest precision |
+| `1ms` | 1 millisecond | Very time-sensitive tasks |
+| `1s` | 1 second | Per-minute or similar frequent tasks |
+| `30s` | 30 seconds | Tasks where a short delay is fine |
+| `5min` | 5 minutes | Low-priority jobs; saves the most power |
+
+A smaller value gives more precise timing but can wake the machine more often. A larger value allows systemd to batch jobs together.
+
+**Common `OnCalendar=` schedules**
+
+| When | Setting |
+|---|---|
+| Every minute | `OnCalendar=*-*-* *:*:00` |
+| Every 5 minutes | `OnCalendar=*:0/5` |
+| Every hour, at the start | `OnCalendar=hourly` |
+| Every day at midnight | `OnCalendar=daily` |
+| Every day at 06:30 | `OnCalendar=*-*-* 06:30:00` |
+| Every Monday at 09:00 | `OnCalendar=Mon *-*-* 09:00:00` |
+| Every Sunday at 23:15 | `OnCalendar=Sun *-*-* 23:15:00` |
+
+The full format is `DayOfWeek Year-Month-Day Hour:Minute:Second`. `*` means "any value" and `/` means "every N starting from" (so `0/5` in the minutes field means 0, 5, 10, and so on). Any part can be left out and a default is filled in.
+
+Check how systemd reads a schedule before you rely on it:
+
+```bash
+systemd-analyze calendar "*:0/5"
+systemd-analyze calendar "Mon *-*-* 09:00:00"
+```
+
+It prints the normalized form and the next time the schedule will fire.
+
+**Timers that count from an event instead of the calendar**
+
+| Setting | Meaning |
+|---|---|
+| `OnBootSec=5min` | Run 5 minutes after the system boots |
+| `OnStartupSec=5min` | Run 5 minutes after systemd starts |
+| `OnUnitActiveSec=1h` | Run 1 hour after the service last ran. Combine with `OnBootSec=` to repeat |
+
+#### Step 5: Enable and start the timer
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now myapp.timer
+```
+
+Enable the **timer**, not the service. The timer is what starts the service on schedule.
+
+#### List timers and read the output
+
+```bash
+systemctl list-timers
+systemctl list-timers --all
+```
+
+Example columns:
+
+| Column | Meaning |
+|---|---|
+| `NEXT` | When the timer should run next |
+| `LEFT` | Time remaining until the next run |
+| `LAST` | When it last triggered |
+| `PASSED` | Time elapsed since the last run |
+| `UNIT` | Name of the timer |
+| `ACTIVATES` | The service the timer starts |
+
+`--all` also includes inactive timers, which is useful when yours does not appear in the normal list.
+
+#### Check dates and time
+
+Timers use the system clock and timezone, so confirm both are correct:
+
+```bash
+date '+%Y-%m-%d %H:%M:%S'   # Date and time in 24-hour format
+date '+%H:%M:%S'            # Time only
+date -u                     # Current UTC time
+timedatectl                 # Time, timezone, and clock synchronization
+```
+
+If `OnCalendar=` runs at an unexpected hour, the cause is usually the timezone shown by `timedatectl`.
+
+#### Other useful `systemd-analyze` commands
+
+| Command | What it shows |
+|---|---|
+| `systemd-analyze time` | How long the system took to start up |
+| `systemd-analyze blame` | Services listed by how long each took to start |
+| `systemd-analyze critical-chain` | The chain of units that determined total startup time |
+| `systemd-analyze verify file.service` | Checks a unit file for configuration issues |
+| `systemd-analyze security myapp.service` | Scores how much access the service has to the system, with suggested hardening options |
+| `systemd-analyze calendar "EXPR"` | Explains a calendar expression and shows its next run |
+
+#### Troubleshooting a service or timer
+
+| Symptom | What to check |
+|---|---|
+| Timer is not in `list-timers` | Did you run `daemon-reload` and `enable --now myapp.timer`? Try `list-timers --all` |
+| Timer exists but the task never runs | `systemctl status myapp.timer`, then test the service by hand with `sudo systemctl start myapp.service` |
+| Service fails | `sudo journalctl -u myapp.service -n 50 --no-pager`; check the script path and permissions |
+| Runs at the wrong time | Check the timezone with `timedatectl` and the schedule with `systemd-analyze calendar` |
+| Changes seem ignored | Run `sudo systemctl daemon-reload`, then restart the timer: `sudo systemctl restart myapp.timer` |
+
+#### Remove a service and timer
+
+```bash
+sudo systemctl disable --now myapp.timer
+sudo rm /etc/systemd/system/myapp.timer /etc/systemd/system/myapp.service
+sudo systemctl daemon-reload
 ```
 
 ---
@@ -1032,6 +1175,13 @@ systemctl is-enabled SERVICE
 systemctl --failed
 systemctl list-units --type=service --state=running
 
+# Custom services and timers
+sudo systemd-analyze verify /etc/systemd/system/myapp.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now myapp.timer
+systemctl list-timers --all
+systemd-analyze calendar "*:0/5"
+
 # Logs
 journalctl -u SERVICE -n 50 --no-pager
 sudo journalctl -u SERVICE -f
@@ -1089,6 +1239,9 @@ man sshd_config
 man ufw
 man apache2
 man ss
+man systemd.service
+man systemd.timer
+man systemd.time
 ```
 
 Useful documentation sites:
